@@ -21,7 +21,7 @@ $$\text{UNDERSTAND} \longrightarrow \text{CLASSIFY} \longrightarrow \text{EXPLAI
 ## 🛠️ Architecture & Tech Stack
 
 - **Backend**:
-  - Python 3.12 (using dedicated project virtual environment at `D:\believer\codes\projects\projects_py312`)
+  - Python 3.12 (using dedicated project virtual environment at `D:\codes\projects\projects_py312`)
   - **FastAPI** + **Uvicorn** for REST endpoints and background job processing
   - **SQLite** with Write-Ahead Logging (WAL) and comprehensive metadata schema
   - **Pillow** & **ImageHash** for perceptual image duplicate grouping (`dHash` / `pHash`)
@@ -61,14 +61,14 @@ start.bat
 ### Method 2: Single Python Command
 From the project root:
 ```powershell
-& "D:\believer\codes\projects\projects_py312\Scripts\python.exe" start_app.py
+& "D:\codes\projects\projects_py312\Scripts\python.exe" start_app.py
 ```
 
 ### Method 3: Separate Terminals
 **Terminal 1 (Backend)**:
 ```powershell
 cd backend
-& "D:\believer\codes\projects\projects_py312\Scripts\python.exe" -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+& "D:\codes\projects\projects_py312\Scripts\python.exe" -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
 **Terminal 2 (Frontend)**:

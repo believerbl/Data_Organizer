@@ -6,9 +6,15 @@ import { DuplicatesView } from "./components/DuplicatesView";
 import { QuarantineView } from "./components/QuarantineView";
 import { AdvisorView } from "./components/AdvisorView";
 import { api } from "./services/api";
-import type { 
-  HealthStats, QuarantineItem, 
-  ScanTargetsResponse, ScanStatusResponse 
+import type {
+  HealthStats,
+  QuarantineItem,
+  ScanTargetsResponse,
+  ScanStatusResponse,
+  ProjectSummary,
+  AIStatus,
+  NotificationItem,
+  AutomationStatus,
 } from "./services/api";
 import { FolderSync } from "lucide-react";
 
@@ -18,6 +24,10 @@ export function App() {
   const [quarantineItems, setQuarantineItems] = useState<QuarantineItem[]>([]);
   const [scanTargets, setScanTargets] = useState<ScanTargetsResponse | null>(null);
   const [scanStatus, setScanStatus] = useState<ScanStatusResponse | null>(null);
+  const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const [aiStatus, setAiStatus] = useState<AIStatus | null>(null);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [automationStatus, setAutomationStatus] = useState<AutomationStatus | null>(null);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [backendError, setBackendError] = useState<string | null>(null);
 
@@ -27,17 +37,25 @@ export function App() {
     setIsRefreshing(true);
     setBackendError(null);
     try {
-      const [statsData, quarData, targetsData, statusData] = await Promise.all([
+      const [statsData, quarData, targetsData, statusData, projData, aiData, notifData, autoData] = await Promise.all([
         api.getStats().catch(() => null),
         api.getQuarantine().catch(() => []),
         api.getTargets().catch(() => ({ drives: [], user_folders: [], default_targets: [] })),
         api.getScanStatus().catch(() => null),
+        api.getProjects(8).catch(() => ({ projects: [] })),
+        api.getAIStatus().catch(() => null),
+        api.getNotifications().catch(() => ({ notifications: [] })),
+        api.getAutomationStatus().catch(() => null),
       ]);
 
       if (statsData) setStats(statsData);
       setQuarantineItems(quarData);
       if (targetsData) setScanTargets(targetsData);
       if (statusData) setScanStatus(statusData);
+      setProjects(projData?.projects || []);
+      if (aiData) setAiStatus(aiData);
+      setNotifications(notifData?.notifications || []);
+      if (autoData) setAutomationStatus(autoData);
     } catch (err: any) {
       setBackendError("Could not reach backend service at http://127.0.0.1:8000. Please start the backend.");
     } finally {
@@ -58,7 +76,6 @@ export function App() {
         const current = await api.getScanStatus();
         setScanStatus(current);
 
-        // Detect transition from scanning -> finished
         if (prevIsScanning.current && !current.is_scanning) {
           loadAllData();
         }
@@ -98,6 +115,10 @@ export function App() {
             stats={stats}
             scanTargets={scanTargets}
             scanStatus={scanStatus}
+            projects={projects}
+            aiStatus={aiStatus}
+            notifications={notifications}
+            automationStatus={automationStatus}
             onStartScan={handleStartScan}
             onRefresh={loadAllData}
             onNavigateToRecs={() => setCurrentTab("recommendations")}
@@ -123,7 +144,7 @@ export function App() {
           />
         );
       case "advisor":
-        return <AdvisorView />;
+        return <AdvisorView onRefresh={loadAllData} aiStatus={aiStatus} />;
       default:
         return null;
     }
@@ -131,11 +152,11 @@ export function App() {
 
   const getTabTitle = () => {
     switch (currentTab) {
-      case "overview": return { title: "Dashboard & Health", subtitle: "Continuous multi-drive storage evaluation and entropy control" };
-      case "recommendations": return { title: "Recommendations Review Hub", subtitle: "Explainable AI recommendations backed by transparent confidence scores" };
-      case "duplicates": return { title: "Duplicate Clones Inspector", subtitle: "Byte-for-byte SHA-256 duplicate clusters with guaranteed primary copy preservation" };
+      case "overview": return { title: "Dashboard & Health", subtitle: "Continuous multi-drive storage evaluation, project intelligence, and AJ monitoring" };
+      case "recommendations": return { title: "Recommendations Review Hub", subtitle: "Explainable AI recommendations backed by transparent confidence scores & backup checks" };
+      case "duplicates": return { title: "Duplicate & Similarity Inspector", subtitle: "SHA-256 twins, near-duplicate photos, version chains, and archive mirrors" };
       case "quarantine": return { title: "Quarantine Vault", subtitle: "Safety net holding area with 30-day retention countdown and instant 1-click restore" };
-      case "advisor": return { title: "Storage Advisor Assistant", subtitle: "Conversational reasoning layer over all your indexed drives" };
+      case "advisor": return { title: "Storage Advisor (Powered by AJ)", subtitle: "Sandboxed local LLM reasoning over SQLite, FTS5, and ChromaDB evidence" };
       default: return { title: "Data Organizer", subtitle: "" };
     }
   };
@@ -143,7 +164,11 @@ export function App() {
   const headerInfo = getTabTitle();
 
   const pendingRecsCount = stats?.indexed?.pending_recommendations_count || 0;
-  const duplicateBytes = stats?.indexed?.duplicate_bytes || 0;
+  const dupGroupsCount =
+    (stats?.indexed?.duplicate_groups_count || 0) +
+    (stats?.indexed?.near_duplicate_groups_count || 0) +
+    (stats?.indexed?.version_chain_groups_count || 0) +
+    (stats?.indexed?.archive_mirror_groups_count || 0);
 
   return (
     <div className="app-container">
@@ -151,7 +176,7 @@ export function App() {
         currentTab={currentTab}
         onSelectTab={setCurrentTab}
         pendingRecsCount={pendingRecsCount}
-        duplicatesCount={duplicateBytes > 0 ? 1 : 0}
+        duplicatesCount={dupGroupsCount}
         quarantineCount={quarantineItems.length}
         isScanning={Boolean(scanStatus?.is_scanning)}
         onRefresh={loadAllData}
@@ -159,7 +184,6 @@ export function App() {
       />
 
       <main className="main-content">
-        {/* Global Persistent Scan Progress Bar across ALL tabs */}
         {scanStatus?.is_scanning && (
           <div style={{
             background: "linear-gradient(135deg, rgba(99, 102, 241, 0.2) 0%, rgba(6, 182, 212, 0.2) 100%)",
@@ -181,7 +205,6 @@ export function App() {
               </span>
             </div>
 
-            {/* Smooth animated progress line */}
             <div style={{
               width: "100%",
               height: 6,
@@ -242,3 +265,4 @@ export function App() {
 }
 
 export default App;
+

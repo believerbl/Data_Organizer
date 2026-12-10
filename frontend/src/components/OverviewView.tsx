@@ -1,46 +1,65 @@
 import React, { useState, useEffect } from "react";
-import { 
-  ShieldCheck, HardDrive, Sparkles, FolderSync, 
-  ArrowRight, Play, Check, Database 
+import {
+  ShieldCheck, HardDrive, Sparkles, FolderSync,
+  ArrowRight, Play, Check, Database, Bot, Bell, FolderGit2
 } from "lucide-react";
-import type { HealthStats, ScanTargetsResponse, ScanStatusResponse } from "../services/api";
+import { api } from "../services/api";
+import type {
+  HealthStats,
+  ScanTargetsResponse,
+  ScanStatusResponse,
+  ProjectSummary,
+  AIStatus,
+  NotificationItem,
+  AutomationStatus,
+} from "../services/api";
 import { formatBytes } from "../utils/formatters";
 
 interface Props {
   stats: HealthStats | null;
   scanTargets: ScanTargetsResponse | null;
   scanStatus: ScanStatusResponse | null;
+  projects?: ProjectSummary[];
+  aiStatus?: AIStatus | null;
+  notifications?: NotificationItem[];
+  automationStatus?: AutomationStatus | null;
   onStartScan: (targets: string[]) => void;
   onRefresh: () => void;
   onNavigateToRecs: () => void;
 }
 
-export const OverviewView: React.FC<Props> = ({ 
-  stats, 
-  scanTargets, 
-  scanStatus, 
-  onStartScan, 
-  onNavigateToRecs 
+export const OverviewView: React.FC<Props> = ({
+  stats,
+  scanTargets,
+  scanStatus,
+  projects = [],
+  aiStatus,
+  notifications = [],
+  automationStatus,
+  onStartScan,
+  onRefresh,
+  onNavigateToRecs,
 }) => {
   const [selectedTargets, setSelectedTargets] = useState<string[]>([]);
   const [customPath, setCustomPath] = useState("");
+  const [runningMaint, setRunningMaint] = useState(false);
 
   const isScanning = Boolean(scanStatus?.is_scanning);
 
-  // Initialize with all detected drives and user folders selected by default
+  // Safely default to user folders (Downloads, Desktop, Documents, Pictures, Videos) rather than entire drives
   useEffect(() => {
     if (scanTargets && selectedTargets.length === 0) {
-      const allDrivesAndFolders = [
-        ...(scanTargets.drives || []).map(d => d.path),
-        ...(scanTargets.user_folders || []).map(f => f.path)
-      ];
-      setSelectedTargets(allDrivesAndFolders);
+      const defaults =
+        (scanTargets.default_targets && scanTargets.default_targets.length > 0
+          ? scanTargets.default_targets
+          : (scanTargets.user_folders || []).map((f) => f.path)) || [];
+      setSelectedTargets(defaults);
     }
   }, [scanTargets]);
 
   const toggleTarget = (target: string) => {
     if (selectedTargets.includes(target)) {
-      setSelectedTargets(selectedTargets.filter(t => t !== target));
+      setSelectedTargets(selectedTargets.filter((t) => t !== target));
     } else {
       setSelectedTargets([...selectedTargets, target]);
     }
@@ -49,8 +68,8 @@ export const OverviewView: React.FC<Props> = ({
   const selectAllTargets = () => {
     if (!scanTargets) return;
     const all = [
-      ...(scanTargets.drives || []).map(d => d.path),
-      ...(scanTargets.user_folders || []).map(f => f.path)
+      ...(scanTargets.drives || []).map((d) => d.path),
+      ...(scanTargets.user_folders || []).map((f) => f.path),
     ];
     if (selectedTargets.length === all.length) {
       setSelectedTargets([]);
@@ -73,6 +92,30 @@ export const OverviewView: React.FC<Props> = ({
     onStartScan(targetsToScan);
   };
 
+  const handleDigestAction = async (notifId: number, status: "READ" | "IGNORED" | "ACTED") => {
+    await api.updateNotificationStatus(notifId, status);
+    onRefresh();
+    if (status === "ACTED") {
+      onNavigateToRecs();
+    }
+  };
+
+  const handleToggleCadence = async () => {
+    const next = automationStatus?.cadence_mode === "daily" ? "weekly" : "daily";
+    await api.setAutomationCadence(next);
+    onRefresh();
+  };
+
+  const handleRunMaintenance = async () => {
+    setRunningMaint(true);
+    try {
+      await api.runAutomationNow();
+      onRefresh();
+    } finally {
+      setRunningMaint(false);
+    }
+  };
+
   const score = stats?.overall_health_score ?? 85;
   const circumference = 282.74;
   const strokeDashoffset = circumference - (score / 100) * circumference;
@@ -85,9 +128,43 @@ export const OverviewView: React.FC<Props> = ({
   const freeDiskBytes = stats?.disk?.free_bytes || 0;
   const overallPercent = stats?.disk?.percent_used ?? 0;
   const drivesList = stats?.disk?.drives || scanTargets?.drives || [];
+  const unreadNotifications = notifications.filter((n) => n.status === "UNREAD");
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 24 }}>
+      {/* Unread Proactive Storage Digest Banner */}
+      {unreadNotifications.slice(0, 1).map((notif) => (
+        <div
+          key={notif.id}
+          className="glass-panel"
+          style={{
+            border: "1px solid rgba(16, 185, 129, 0.35)",
+            background: "rgba(16, 185, 129, 0.08)",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: 16,
+            padding: "14px 20px",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            <Bell size={20} style={{ color: "var(--accent-emerald)" }} />
+            <div>
+              <div style={{ fontWeight: 700, fontSize: "0.95rem" }}>{notif.title}</div>
+              <div style={{ fontSize: "0.82rem", color: "var(--text-muted)" }}>{notif.summary}</div>
+            </div>
+          </div>
+          <div style={{ display: "flex", gap: 8 }}>
+            <button className="btn btn-primary btn-sm" onClick={() => handleDigestAction(notif.id, "ACTED")}>
+              Review
+            </button>
+            <button className="btn btn-secondary btn-sm" onClick={() => handleDigestAction(notif.id, "IGNORED")}>
+              Dismiss
+            </button>
+          </div>
+        </div>
+      ))}
+
       {/* Quick Action Hero Banner */}
       {potentialSavings > 0 && (
         <div style={{
@@ -118,13 +195,13 @@ export const OverviewView: React.FC<Props> = ({
                 Instant Recovery Candidate: {formatBytes(potentialSavings)}
               </h3>
               <p style={{ color: "var(--text-muted)", fontSize: "0.88rem" }}>
-                Found {pendingCount} safe review candidates across your drives (exact duplicates, obsolete installers).
+                Found {pendingCount.toLocaleString()} review candidates ({stats?.indexed?.project_count || 0} protected projects, {stats?.indexed?.backed_up_count || 0} backed-up copies).
               </p>
             </div>
           </div>
-          <button 
+          <button
             id="hero-review-button"
-            className="btn btn-primary" 
+            className="btn btn-primary"
             onClick={onNavigateToRecs}
           >
             Review Recommendations <ArrowRight size={16} />
@@ -142,11 +219,11 @@ export const OverviewView: React.FC<Props> = ({
                 Storage Health
               </h3>
               <p style={{ color: "var(--text-muted)", fontSize: "0.82rem" }}>
-                Multi-dimensional digital entropy evaluation
+                Real-time multi-dimensional digital entropy score
               </p>
             </div>
             <span className="badge badge-cyan">
-              <ShieldCheck size={14} /> AI Monitored
+              <ShieldCheck size={14} /> {aiStatus?.aj_available ? "AJ Core Linked" : "Evidence Mode"}
             </span>
           </div>
 
@@ -154,10 +231,10 @@ export const OverviewView: React.FC<Props> = ({
             <div className="radial-progress">
               <svg width="110" height="110">
                 <circle className="radial-track" cx="55" cy="55" r="45" />
-                <circle 
-                  className="radial-indicator" 
-                  cx="55" 
-                  cy="55" 
+                <circle
+                  className="radial-indicator"
+                  cx="55"
+                  cy="55"
                   r="45"
                   stroke={scoreColor}
                   strokeDasharray={circumference}
@@ -170,22 +247,26 @@ export const OverviewView: React.FC<Props> = ({
               </div>
             </div>
 
-            <div style={{ display: "flex", flexDirection: "column", gap: 10, flex: 1 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.85rem" }}>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8, flex: 1 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.84rem" }}>
                 <span style={{ color: "var(--text-muted)" }}>Duplicates Cleanliness</span>
                 <span style={{ fontWeight: 600 }}>{stats?.sub_scores?.duplicates ?? 100}/100</span>
               </div>
-              <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.85rem" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.84rem" }}>
                 <span style={{ color: "var(--text-muted)" }}>Junk / Installers Cleanliness</span>
                 <span style={{ fontWeight: 600 }}>{stats?.sub_scores?.junk_cleanliness ?? 100}/100</span>
               </div>
-              <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.85rem" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.84rem" }}>
+                <span style={{ color: "var(--text-muted)" }}>Organization & Version Hygiene</span>
+                <span style={{ fontWeight: 600 }}>{stats?.sub_scores?.organization ?? 85}/100</span>
+              </div>
+              <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.84rem" }}>
                 <span style={{ color: "var(--text-muted)" }}>Drive Capacity Headroom</span>
                 <span style={{ fontWeight: 600 }}>{stats?.sub_scores?.capacity ?? 80}/100</span>
               </div>
-              <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.85rem" }}>
-                <span style={{ color: "var(--text-muted)" }}>Safety & Protection Lock</span>
-                <span style={{ fontWeight: 600, color: "var(--accent-emerald)" }}>{stats?.sub_scores?.safety ?? 95}/100</span>
+              <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.84rem" }}>
+                <span style={{ color: "var(--text-muted)" }}>Backup & Protection Safety</span>
+                <span style={{ fontWeight: 600, color: "var(--accent-emerald)" }}>{stats?.sub_scores?.safety ?? 90}/100</span>
               </div>
             </div>
           </div>
@@ -207,7 +288,6 @@ export const OverviewView: React.FC<Props> = ({
             </span>
           </div>
 
-          {/* Overall System Space Bar */}
           <div style={{ marginBottom: 14 }}>
             <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6, fontSize: "0.86rem" }}>
               <span style={{ fontWeight: 600 }}>
@@ -233,10 +313,9 @@ export const OverviewView: React.FC<Props> = ({
             </div>
           </div>
 
-          {/* Individual Drive Bars */}
           <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 12 }}>
             {drivesList.map((d: any, idx: number) => {
-              const driveName = d.drive || d.path || `Drive ${idx+1}`;
+              const driveName = d.drive || d.path || `Drive ${idx + 1}`;
               const driveTotal = d.total_bytes || d.total || 0;
               const driveUsed = d.used_bytes || (driveTotal - (d.free_bytes || d.free || 0));
               const driveFree = d.free_bytes || d.free || 0;
@@ -279,6 +358,63 @@ export const OverviewView: React.FC<Props> = ({
         </div>
       </div>
 
+      {/* AJ Core & Idle Automation Telemetry Strip */}
+      <div className="glass-panel" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 14, padding: "16px 20px" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <Bot size={20} style={{ color: "var(--accent-cyan)" }} />
+          <div>
+            <div style={{ fontWeight: 700, fontSize: "0.92rem" }}>
+              AJ Core Engine: {aiStatus?.aj_available ? `Sandboxed (${aiStatus.profile})` : "Evidence Engine"}
+            </div>
+            <div style={{ fontSize: "0.78rem", color: "var(--text-muted)" }}>
+              VRAM Lease: <strong>{aiStatus?.vram_state || "idle"}</strong> • Storage Memories: <strong>{aiStatus?.storage_memory_count || 0}</strong> • Semantic Files: <strong>{stats?.indexed?.semantic_indexed_count || 0}</strong> • Cadence: <strong>{automationStatus?.cadence_mode || "weekly"}</strong>
+            </div>
+          </div>
+        </div>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button className="btn btn-secondary btn-sm" onClick={handleToggleCadence}>
+            Mode: {automationStatus?.cadence_mode === "daily" ? "Smart Daily" : "Weekly Digest"}
+          </button>
+          <button className="btn btn-secondary btn-sm" onClick={handleRunMaintenance} disabled={runningMaint}>
+            {runningMaint ? "Running Digest..." : "Run Idle Check & Digest"}
+          </button>
+        </div>
+      </div>
+
+      {/* Project-Aware Intelligence Summary */}
+      {projects.length > 0 && (
+        <div className="glass-panel">
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+            <div>
+              <h3 style={{ fontFamily: "var(--font-display)", fontSize: "1.1rem", fontWeight: 700, display: "flex", alignItems: "center", gap: 8 }}>
+                <FolderGit2 size={18} style={{ color: "var(--accent-emerald)" }} /> Project-Aware Protection ({projects.length} Detected)
+              </h3>
+              <p style={{ color: "var(--text-muted)", fontSize: "0.82rem" }}>
+                Active codebases are automatically guarded from deletion while separating regenerable build outputs.
+              </p>
+            </div>
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))", gap: 10 }}>
+            {projects.slice(0, 6).map((p) => (
+              <div key={p.project_root} style={{
+                background: "var(--bg-card-secondary)",
+                border: "1px solid var(--border-subtle)",
+                borderRadius: 10,
+                padding: "12px 14px",
+              }}>
+                <div style={{ fontWeight: 700, fontSize: "0.9rem", marginBottom: 4 }}>{p.name}</div>
+                <div style={{ fontSize: "0.75rem", color: "var(--text-muted)", marginBottom: 4 }}>
+                  {p.file_count} files • Active: {formatBytes(p.active_bytes)} • Builds: {formatBytes(p.build_bytes)}
+                </div>
+                <div style={{ fontFamily: "var(--font-mono)", fontSize: "0.7rem", color: "var(--text-subtle)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {p.project_root}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Intelligent Multi-Drive Scanner */}
       <div className="glass-panel">
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 18, flexWrap: "wrap", gap: 12 }}>
@@ -287,7 +423,7 @@ export const OverviewView: React.FC<Props> = ({
               Intelligent Multi-Drive Scanner
             </h3>
             <p style={{ color: "var(--text-muted)", fontSize: "0.85rem" }}>
-              Select all drives or target folders to index. All processing happens 100% locally.
+              Incremental scanning skips unchanged files automatically. Defaults safely to your user folders.
             </p>
           </div>
           <div style={{ display: "flex", gap: 10 }}>
@@ -296,9 +432,9 @@ export const OverviewView: React.FC<Props> = ({
               onClick={selectAllTargets}
               disabled={isScanning}
             >
-              {selectedTargets.length > 0 ? "Toggle / Select All" : "Select All Drives"}
+              {selectedTargets.length > 0 ? "Toggle / Select All" : "Select All Targets"}
             </button>
-            <button 
+            <button
               id="start-scan-btn"
               className="btn btn-primary"
               onClick={handleStartScan}
@@ -332,10 +468,9 @@ export const OverviewView: React.FC<Props> = ({
         )}
 
         <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
-          {/* Section 1: Connected Drives */}
           <div>
             <span style={{ fontSize: "0.78rem", color: "var(--accent-cyan)", textTransform: "uppercase", fontWeight: 700, letterSpacing: "0.06em", display: "block", marginBottom: 8 }}>
-              💽 System Drives (Full Partitions):
+              Connected Drives (Optional Full Partition Scan):
             </span>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: 10 }}>
               {(scanTargets?.drives || []).map((drive) => {
@@ -384,11 +519,10 @@ export const OverviewView: React.FC<Props> = ({
             </div>
           </div>
 
-          {/* Section 2: User Home Folders */}
           {(scanTargets?.user_folders || []).length > 0 && (
             <div>
               <span style={{ fontSize: "0.78rem", color: "var(--accent-emerald)", textTransform: "uppercase", fontWeight: 700, letterSpacing: "0.06em", display: "block", marginBottom: 8 }}>
-                📁 Specific User Folders:
+                Recommended User Folders (Default):
               </span>
               <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
                 {(scanTargets?.user_folders || []).map((folder) => {
@@ -432,7 +566,6 @@ export const OverviewView: React.FC<Props> = ({
             </div>
           )}
 
-          {/* Custom Folder Path */}
           <div style={{ marginTop: 4 }}>
             <span style={{ fontSize: "0.82rem", color: "var(--text-subtle)", display: "block", marginBottom: 6 }}>
               Or enter custom folder path:
@@ -461,3 +594,4 @@ export const OverviewView: React.FC<Props> = ({
     </div>
   );
 };
+

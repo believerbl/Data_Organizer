@@ -6,7 +6,20 @@ import webbrowser
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent
-PYTHON_EXE = r"D:\believer\codes\projects\projects_py312\Scripts\python.exe"
+
+
+def _resolve_python_exe() -> str:
+    candidates = [
+        Path(r"D:\codes\projects\projects_py312\Scripts\python.exe"),
+        Path(r"D:\believer\codes\projects\projects_py312\Scripts\python.exe"),
+    ]
+    for cand in candidates:
+        if cand.exists():
+            return str(cand)
+    return sys.executable
+
+
+PYTHON_EXE = _resolve_python_exe()
 FRONTEND_DIR = ROOT_DIR / "frontend"
 BACKEND_DIR = ROOT_DIR / "backend"
 

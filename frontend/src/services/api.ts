@@ -30,8 +30,15 @@ export interface HealthStats {
     total_files: number;
     total_bytes: number;
     duplicate_bytes: number;
+    duplicate_groups_count?: number;
+    near_duplicate_groups_count?: number;
+    version_chain_groups_count?: number;
+    archive_mirror_groups_count?: number;
     junk_bytes: number;
     protected_files_count: number;
+    backed_up_count?: number;
+    project_count?: number;
+    semantic_indexed_count?: number;
     quarantined_count: number;
     quarantined_bytes: number;
     pending_recommendations_count: number;
@@ -50,6 +57,8 @@ export interface Recommendation {
   potential_saving_bytes: number;
   status: string;
   created_at: number;
+  confirmation_tier?: string;
+  has_verified_backup?: number;
   path: string;
   filename: string;
   size: number;
@@ -57,6 +66,9 @@ export interface Recommendation {
   category: string;
   deletion_risk: string;
   importance_score: number;
+  project_root?: string | null;
+  is_backed_up?: number;
+  backup_locations?: string | null;
 }
 
 export interface RecommendationsResponse {
@@ -67,35 +79,34 @@ export interface RecommendationsResponse {
   items: Recommendation[];
 }
 
+export interface DuplicateFileEntry {
+  id: number;
+  path: string;
+  filename: string;
+  size: number;
+  created_at: number;
+  modified_at: number;
+  category?: string;
+  deletion_risk?: string;
+  width?: number | null;
+  height?: number | null;
+  details?: string | null;
+  confidence?: number;
+}
+
 export interface DuplicateGroup {
   hash: string;
+  mode?: string;
   total_size: number;
-  primary: {
-    id: number;
-    path: string;
-    filename: string;
-    size: number;
-    created_at: number;
-    modified_at: number;
-    category: string;
-    deletion_risk: string;
-  };
-  duplicates: Array<{
-    id: number;
-    path: string;
-    filename: string;
-    size: number;
-    created_at: number;
-    modified_at: number;
-    category: string;
-    deletion_risk: string;
-  }>;
+  primary: DuplicateFileEntry | null;
+  duplicates: DuplicateFileEntry[];
 }
 
 export interface DuplicateGroupsResponse {
   total_groups: number;
   limit: number;
   offset: number;
+  mode?: string;
   groups: DuplicateGroup[];
 }
 
@@ -110,6 +121,73 @@ export interface QuarantineItem {
   purge_at: number;
   file_hash: string;
   status: string;
+}
+
+export interface ProjectSummary {
+  project_root: string;
+  name: string;
+  file_count: number;
+  total_bytes: number;
+  active_bytes: number;
+  build_bytes: number;
+  backed_up_files: number;
+  related_external_count: number;
+  related_external_bytes: number;
+}
+
+export interface AIStatus {
+  aj_available: boolean;
+  profile: string;
+  capability_mode: string;
+  os_control_enabled: boolean;
+  model_loaded: boolean;
+  model_exists?: boolean;
+  loaded_adapter?: string | null;
+  vram_state: string;
+  training_active: boolean;
+  storage_memory_count: number;
+}
+
+export interface NotificationItem {
+  id: number;
+  digest_type: string;
+  title: string;
+  summary: string;
+  potential_savings_bytes: number;
+  status: string;
+  created_at: number;
+}
+
+export interface AutomationStatus {
+  enabled: boolean;
+  cadence_mode: "weekly" | "daily";
+  idle_seconds: number;
+  idle_threshold_seconds: number;
+  system_ready: boolean;
+  readiness_reason: string;
+  last_run_at: number | null;
+}
+
+export interface ChatProposal {
+  file_id?: number;
+  filename?: string;
+  size?: number;
+  path: string;
+  action: string;
+  confidence: number;
+  reason: string;
+  status: string;
+}
+
+export interface ChatResponse {
+  response: string;
+  type: string;
+  potential_savings?: number;
+  engine_mode?: string;
+  turn_id?: string | null;
+  session_id?: string;
+  tool_trace?: Array<{ tool: string; input: string; duration_ms?: number }>;
+  proposals?: ChatProposal[];
 }
 
 export interface TargetItem {
@@ -205,9 +283,15 @@ export const api = {
     return res.json();
   },
 
-  async getDuplicates(limit = 30, offset = 0): Promise<DuplicateGroupsResponse> {
-    const res = await fetch(`${API_BASE}/duplicates?limit=${limit}&offset=${offset}`);
+  async getDuplicates(mode = "exact", limit = 30, offset = 0): Promise<DuplicateGroupsResponse> {
+    const res = await fetch(`${API_BASE}/duplicates?mode=${encodeURIComponent(mode)}&limit=${limit}&offset=${offset}`);
     if (!res.ok) throw new Error("Failed to fetch duplicates");
+    return res.json();
+  },
+
+  async getProjects(limit = 12): Promise<{ projects: ProjectSummary[] }> {
+    const res = await fetch(`${API_BASE}/projects?limit=${limit}`);
+    if (!res.ok) throw new Error("Failed to fetch projects");
     return res.json();
   },
 
@@ -237,13 +321,70 @@ export const api = {
     return res.json();
   },
 
-  async sendChatMessage(message: string): Promise<{ response: string; type: string; potential_savings?: number }> {
+  async sendChatMessage(message: string, sessionId?: string): Promise<ChatResponse> {
     const res = await fetch(`${API_BASE}/chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message }),
+      body: JSON.stringify({ message, session_id: sessionId }),
     });
     if (!res.ok) throw new Error("Chat request failed");
     return res.json();
   },
+
+  async sendChatFeedback(turnId: string, outcome: "accepted" | "rejected" | "corrected"): Promise<any> {
+    const res = await fetch(`${API_BASE}/chat/feedback`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ turn_id: turnId, outcome }),
+    });
+    if (!res.ok) throw new Error("Feedback submission failed");
+    return res.json();
+  },
+
+  async getAIStatus(): Promise<AIStatus> {
+    const res = await fetch(`${API_BASE}/ai/status`);
+    if (!res.ok) throw new Error("Failed to fetch AI status");
+    return res.json();
+  },
+
+  async evictAIVram(): Promise<any> {
+    const res = await fetch(`${API_BASE}/ai/vram/evict`, { method: "POST" });
+    return res.json();
+  },
+
+  async getNotifications(): Promise<{ notifications: NotificationItem[] }> {
+    const res = await fetch(`${API_BASE}/notifications`);
+    if (!res.ok) throw new Error("Failed to fetch notifications");
+    return res.json();
+  },
+
+  async updateNotificationStatus(notifId: number, status: "READ" | "IGNORED" | "ACTED"): Promise<any> {
+    const res = await fetch(`${API_BASE}/notifications/${notifId}/status`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status }),
+    });
+    return res.json();
+  },
+
+  async getAutomationStatus(): Promise<AutomationStatus> {
+    const res = await fetch(`${API_BASE}/automation/status`);
+    if (!res.ok) throw new Error("Failed to fetch automation status");
+    return res.json();
+  },
+
+  async setAutomationCadence(cadenceMode: "weekly" | "daily"): Promise<any> {
+    const res = await fetch(`${API_BASE}/automation/cadence`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cadence_mode: cadenceMode }),
+    });
+    return res.json();
+  },
+
+  async runAutomationNow(): Promise<any> {
+    const res = await fetch(`${API_BASE}/automation/run-now`, { method: "POST" });
+    return res.json();
+  },
 };
+
