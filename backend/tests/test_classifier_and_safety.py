@@ -87,14 +87,24 @@ def test_large_inactive_never_flags_project_assets_or_build_dist(tmp_path):
     old_ts = time.time() - (240 * 86400)
     os.utime(weights, (old_ts, old_ts))
 
+    # Equally old, equally large non-project file -> eligible for ARCHIVE (large_inactive)
+    outside = tmp_path / "Standalone"
+    outside.mkdir()
+    outside_blob = outside / "legacy_blob.bin"
+    outside_blob.write_bytes(b"Y" * 1024)
+    os.utime(outside_blob, (old_ts, old_ts))
+
     # Build artifact inside dist/
     artifact = dist_dir / "bundle.tar.gz"
     artifact.write_bytes(b"B" * 2048)
 
     scan_directories([str(tmp_path)])
-    # Simulate >100MB size on weights in DB to verify large_inactive exclusion
+    # Simulate >100MB size on both files in DB to verify positive rule & project-asset exclusion
     with get_db() as conn:
-        conn.execute("UPDATE files SET size = ? WHERE filename = 'model_weights.bin'", (150 * 1024 * 1024,))
+        conn.execute(
+            "UPDATE files SET size = ? WHERE filename IN ('model_weights.bin', 'legacy_blob.bin')",
+            (150 * 1024 * 1024,),
+        )
         conn.commit()
 
     generate_recommendations()
@@ -107,6 +117,17 @@ def test_large_inactive_never_flags_project_assets_or_build_dist(tmp_path):
             """
         ).fetchone()
         assert bad_rec is None
+
+        archive_rec = conn.execute(
+            """
+            SELECT r.* FROM recommendations r
+            JOIN files f ON r.file_id = f.id
+            WHERE f.filename = 'legacy_blob.bin'
+              AND r.recommendation_type = 'ARCHIVE'
+              AND r.group_key = 'large_inactive'
+            """
+        ).fetchone()
+        assert archive_rec is not None
 
         build_rec = conn.execute(
             """

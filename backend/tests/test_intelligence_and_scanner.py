@@ -73,11 +73,29 @@ def test_archive_mirrors_and_version_chains_and_health_scores(tmp_path):
         ver_rels = conn.execute("SELECT * FROM relationships WHERE relationship_type = 'version_chain'").fetchall()
         assert len(ver_rels) == 2
 
-    # Incremental re-scan skips unchanged files & prunes deleted file
+        v1_id = conn.execute("SELECT id FROM files WHERE path = ?", (str(v1),)).fetchone()["id"]
+        v2_id = conn.execute("SELECT id FROM files WHERE path = ?", (str(v2),)).fetchone()["id"]
+        v3_id = conn.execute("SELECT id FROM files WHERE path = ?", (str(v3),)).fetchone()["id"]
+
+    # Incremental re-scan skips unchanged files & prunes deleted file and its relationships
     v1.unlink()
     res2 = scan_directories([str(docs)], incremental=True)
     assert res2["skipped_unchanged"] >= 3
     assert res2["pruned_missing"] == 1
+
+    with get_db() as conn:
+        stale_rels = conn.execute(
+            "SELECT * FROM relationships WHERE source_file_id = ? OR target_file_id = ?",
+            (v1_id, v1_id),
+        ).fetchall()
+        assert len(stale_rels) == 0
+
+        surviving_ver = conn.execute(
+            "SELECT source_file_id, target_file_id, group_id FROM relationships WHERE relationship_type = 'version_chain'"
+        ).fetchall()
+        assert len(surviving_ver) == 1
+        assert surviving_ver[0]["source_file_id"] == v2_id
+        assert surviving_ver[0]["target_file_id"] == v3_id
 
     metrics = compute_health_metrics()
     assert metrics["indexed"]["archive_mirror_groups_count"] == 1

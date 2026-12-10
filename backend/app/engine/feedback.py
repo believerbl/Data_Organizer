@@ -153,7 +153,7 @@ def _sync_preference_to_aj_memory(category: str, decision: str, pref: dict, file
                 f"User restored '{Path(file_path).name}' ({category}, {ext}) from quarantine; "
                 f"treat similar {category} files conservatively."
             )
-        elif neg >= 3 and neg % 3 == 0:
+        elif decision == "DISMISSED" and neg >= 3 and neg % 3 == 0:
             save_storage_memory(
                 f"User repeatedly preserves {category} files (dismissals={pref['dismiss_count']}, "
                 f"restores={pref['restore_count']}); prefer KEEP or REVIEW."

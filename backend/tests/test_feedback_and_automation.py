@@ -12,7 +12,8 @@ from app.main import dismiss_recommendation
 def test_dismiss_and_restore_suppress_re_recommendation_and_calibrate(tmp_path):
     shots = tmp_path / "Pictures" / "Screenshots"
     shots.mkdir(parents=True)
-    old_ts = time.time() - (45 * 86400)
+    # > 90 days old so untouched screenshots remain eligible even after 90-day calibration
+    old_ts = time.time() - (95 * 86400)
 
     files = []
     for i in range(4):
@@ -30,6 +31,7 @@ def test_dismiss_and_restore_suppress_re_recommendation_and_calibrate(tmp_path):
         rec_to_dismiss = recs[0]["id"]
         dismissed_file_id = recs[0]["file_id"]
         file_to_quarantine = recs[1]["file_id"]
+        untouched_file_ids = {recs[2]["file_id"], recs[3]["file_id"]}
 
     # 1. Dismiss -> logged + excluded on next scan
     dismiss_recommendation(rec_to_dismiss)
@@ -42,14 +44,15 @@ def test_dismiss_and_restore_suppress_re_recommendation_and_calibrate(tmp_path):
     assert cal["category_confidence_adjustments"]["screenshot"] < 0
     assert cal["screenshot_retention_days"] == 90  # Adjusted conservatively after negative feedback
 
-    # Next scan & recommendation pass MUST NOT re-recommend the dismissed or restored files
-    scan_directories([str(shots)])
+    # Next scan & recommendation pass keeps untouched files pending and suppresses dismissed/restored
+    scan_directories([str(shots)], incremental=False)
     generate_recommendations()
     with get_db() as conn:
         pending_fids = {
             r["file_id"]
             for r in conn.execute("SELECT file_id FROM recommendations WHERE status = 'PENDING'").fetchall()
         }
+        assert untouched_file_ids.issubset(pending_fids)
         assert dismissed_file_id not in pending_fids
         assert file_to_quarantine not in pending_fids
 
@@ -86,3 +89,29 @@ def test_quarantine_expiry_sweep_and_digest_generation(tmp_path):
     assert cycle["ran"] is True
     assert cycle["digest"] is not None
     assert "safe review candidates" in cycle["digest"]["title"]
+
+
+def test_feedback_aj_memory_signal_branches(monkeypatch):
+    from app.engine.feedback import record_user_decision
+
+    captured: list[str] = []
+    monkeypatch.setattr("app.engine.aj_bridge.save_storage_memory", lambda msg: captured.append(msg) or True)
+
+    # Two dismissals: neg=2 (not yet >=3) -> no preservation message
+    record_user_decision(decision="DISMISSED", file_path="a.png", category="screenshot")
+    record_user_decision(decision="DISMISSED", file_path="b.png", category="screenshot")
+    assert captured == []
+
+    # Third dismissal: neg=3 -> triggers preservation milestone
+    record_user_decision(decision="DISMISSED", file_path="c.png", category="screenshot")
+    assert len(captured) == 1
+    assert "repeatedly preserves screenshot" in captured[0]
+
+    # Subsequent QUARANTINE while neg==3 must NOT re-emit preservation milestone
+    record_user_decision(decision="QUARANTINE", file_path="d.png", category="screenshot")
+    assert len(captured) == 1
+
+    # RESTORE emits its own per-restore signal
+    record_user_decision(decision="RESTORE", file_path="e.png", category="screenshot")
+    assert len(captured) == 2
+    assert "User restored 'e.png'" in captured[1]

@@ -314,6 +314,14 @@ def scan_directories(
                     placeholders = ",".join("?" for _ in chunk)
                     conn.execute(f"UPDATE files SET is_deleted = 1 WHERE id IN ({placeholders})", chunk)
                     conn.execute(f"DELETE FROM files_fts WHERE file_id IN ({placeholders})", chunk)
+                    conn.execute(
+                        f"DELETE FROM relationships WHERE source_file_id IN ({placeholders}) OR target_file_id IN ({placeholders})",
+                        chunk + chunk,
+                    )
+                    conn.execute(
+                        f"DELETE FROM recommendations WHERE status = 'PENDING' AND file_id IN ({placeholders})",
+                        chunk,
+                    )
                     pruned_missing += len(chunk)
 
         conn.commit()
